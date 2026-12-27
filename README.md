@@ -58,7 +58,7 @@ Netlify and Vercel are great for static sites and serverless functions. This tem
 ├── config/
 │   └── admins.json          # Static admin email allowlist
 ├── .github/workflows/
-│   ├── deploy.yml           # Push to master → build → deploy to CapRover
+│   ├── deploy.yml           # Push to master with [deploy] in the commit message → build → deploy to CapRover
 │   └── preview.yml          # Push to branch → ephemeral preview app
 ├── db.mjs                   # SQLite schema + connection singleton
 ├── events.mjs               # EventEmitter singleton for SSE
@@ -97,7 +97,7 @@ The `dev` script uses `nodemon` for the backend and `vite` for the frontend via 
 
 **Option A — CI deploy (recommended for ongoing use)**
 
-Builds the Docker image in GitHub Actions, pushes to GHCR, and deploys automatically on every push to `master`.
+Builds the Docker image in GitHub Actions, pushes to GHCR, and deploys when you push to `master` or `main` with `[deploy]` in the latest commit's message. Other pushes don't deploy. You can also run the Deploy workflow by hand from the Actions tab.
 
 ```bash
 # 1. Create the CapRover app and set all env vars
@@ -106,7 +106,7 @@ bash scripts/scaffold.sh
 # 2. Sync secrets to GitHub and CapRover
 bash scripts/sync-secrets.sh
 
-# 3. Push to master — GitHub Actions does the rest
+# 3. Push to master with [deploy] in the commit message — GitHub Actions does the rest
 git push origin master
 ```
 

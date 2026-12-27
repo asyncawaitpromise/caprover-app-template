@@ -319,7 +319,7 @@ export default function Home() {
               <div className="card bg-base-200 p-6">
                 <div className="flex items-center gap-3 mb-5">
                   <code className="badge badge-primary">deploy.yml</code>
-                  <span className="text-sm opacity-50">push to master</span>
+                  <span className="text-sm opacity-50">push to master with [deploy]</span>
                 </div>
                 <ol className="space-y-3">
                   {[

@@ -11,6 +11,8 @@ permissions:
 
 jobs:
   deploy:
+    # Only when the pushed commit's message has [deploy], or run by hand from the Actions tab.
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[deploy]')
     runs-on: ubuntu-latest
     env:
       APP_NAME: ${{ secrets.CAPROVER_APP }}
