@@ -8,6 +8,8 @@ export default defineConfig({
     VitePWA({
       // A new version waits until the user accepts it (see UpdatePrompt.tsx).
       registerType: 'prompt',
+      // Send cookies with the manifest request, so install works behind a login proxy
+      useCredentials: true,
       // App name, colors and icons. Keep theme_color in step with index.html.
       manifest: {
         name: 'My App',
@@ -29,8 +31,10 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         navigateFallback: '/index.html',
-        // These are server routes (OAuth redirects navigate to /api/...), not app pages.
-        navigateFallbackDenylist: [/^\/api\//, /^\/health$/],
+        // Not app pages, so they must reach the network: server routes (OAuth
+        // redirects navigate to /api/...) and paths handled by a proxy in front
+        // of the app (Cloudflare's /cdn-cgi/ login, /_g/ magic links).
+        navigateFallbackDenylist: [/^\/api\//, /^\/health$/, /^\/cdn-cgi\//, /^\/_g\//],
       },
     }),
   ],
