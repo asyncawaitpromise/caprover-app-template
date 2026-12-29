@@ -5,6 +5,12 @@
     "dev:local": "nodemon dev-local.mjs",
     "build": "pnpm --prefix client build",
     "serve": "node index.mjs",
+    "test": "vitest run",
+    "share": "node scripts/share/cli.mjs share",
+    "share:init": "node scripts/share/cli.mjs init",
+    "share:status": "node scripts/share/cli.mjs status",
+    "unshare": "node scripts/share/cli.mjs unshare",
+    "tunnel": "node scripts/share/cli.mjs tunnel",
     "postinstall": "node scripts/postinstall.mjs"
   },
   "dependencies": {

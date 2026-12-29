@@ -107,4 +107,7 @@ app.use((err, _req, res, _next) => {
 });
 
 const PORT = process.env.PORT || 8080;
-app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+// BIND_HOST limits which interface is listened on (`pnpm share` uses 127.0.0.1)
+const onListening = () => console.log(`Server running on port ${PORT}`);
+if (process.env.BIND_HOST) app.listen(PORT, process.env.BIND_HOST, onListening);
+else app.listen(PORT, onListening);
