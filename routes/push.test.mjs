@@ -6,7 +6,7 @@ import express from 'express';
 import jwt from 'jsonwebtoken';
 import webpush from 'web-push';
 
-let server, base, db, sendPush, dataDir;
+let server, base, db, sendPush, publicLookup, dataDir;
 const tokens = {};
 const keys = { p256dh: 'p'.repeat(87), auth: 'a'.repeat(22) };
 const endpoint = (name) => `https://push.example.com/send/${name}`;
@@ -16,7 +16,7 @@ beforeAll(async () => {
   process.env.DATA_DIR = dataDir;
   process.env.JWT_SECRET = 'test-secret';
   db = (await import('../db.mjs')).default;
-  ({ sendPush } = await import('../push.mjs'));
+  ({ sendPush, publicLookup } = await import('../push.mjs'));
   const router = (await import('./push.mjs')).default;
   for (const name of ['ann', 'bob']) {
     db.prepare('INSERT INTO users (id, email) VALUES (?, ?)').run(name, `${name}@test`);
@@ -35,6 +35,7 @@ afterAll(() => {
 beforeEach(() => {
   process.env.VAPID_PUBLIC_KEY = 'public';
   process.env.VAPID_PRIVATE_KEY = 'private';
+  process.env.VAPID_SUBJECT = 'mailto:ops@example.com';
   db.prepare('DELETE FROM push_subscriptions').run();
   vi.restoreAllMocks();
 });
@@ -58,6 +59,18 @@ describe('push routes', () => {
     expect(await sendPush('ann', {})).toEqual({ sent: 0, failed: 0, removed: 0 });
   });
 
+  it('is off without a contact subject', async () => {
+    delete process.env.VAPID_SUBJECT;
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect((await subscribe('phone')).status).toBe(404);
+  });
+
+  it('will not connect to a name that resolves to a private address', async () => {
+    const lookup = (options) => new Promise((resolve) => publicLookup('localhost', options, (error) => resolve(error)));
+    expect((await lookup({})).message).toContain('private address');
+    expect((await lookup({ all: true })).message).toContain('private address');
+  });
+
   it('requires a signed-in user', async () => {
     expect((await fetch(`${base}/config`)).status).toBe(401);
   });
@@ -72,7 +85,7 @@ describe('push routes', () => {
   });
 
   it('refuses endpoints that point somewhere private', async () => {
-    for (const bad of ['http://push.example.com/x', 'https://127.0.0.1/x', 'https://[::1]/x', 'https://localhost/x', 'https://db.internal/x', 'nope']) {
+    for (const bad of ['http://push.example.com/x', 'https://127.0.0.1/x', 'https://[::1]/x', 'https://localhost/x', 'https://db.internal/x', 'https://localhost./x', 'https://srv-captain--db./x', 'https://a.localhost./x', 'nope']) {
       expect((await post('/subscribe', { endpoint: bad, keys })).status, bad).toBe(400);
     }
   });

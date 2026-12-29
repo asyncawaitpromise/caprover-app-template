@@ -8,11 +8,11 @@ const MAX_DEVICES_PER_USER = 20;
 const MAX_FIELD_LENGTH = 2000;
 
 // The server makes requests to this URL, so it must look like a public push
-// service and not something on our own network.
+// service. Where the name actually resolves is checked again when sending.
 function isPublicHttpsUrl(value) {
   if (typeof value !== 'string' || value.length > MAX_FIELD_LENGTH || !URL.canParse(value)) return false;
   const { protocol, hostname } = new URL(value);
-  const host = hostname.replace(/^\[|\]$/g, '');
+  const host = hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   return protocol === 'https:' && !net.isIP(host) && host.includes('.') && !/\.(local|internal|localhost)$/.test(host);
 }
 

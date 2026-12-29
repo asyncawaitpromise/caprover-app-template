@@ -241,13 +241,13 @@ shortcuts: [{ name: 'Dashboard', url: '/dashboard' }],
 
 ## Web push notifications
 
-Optional, and off until VAPID keys are set. Users turn it on per device under Settings → Notifications; permission is only requested when they flip the toggle.
+Optional, and off until the VAPID keys and subject are set. Users turn it on per device under Settings → Notifications; permission is only requested when they flip the toggle.
 
 ```bash
 pnpm exec web-push generate-vapid-keys   # put both values in .env.local
 ```
 
-Set `VAPID_SUBJECT` to a `mailto:` or `https:` URL you control (Apple rejects placeholder or localhost values), then run `bash scripts/sync-secrets.sh` to copy all three to production.
+`VAPID_SUBJECT` is required too: a `mailto:` or `https:` URL you control (Apple rejects placeholder or localhost values). Then run `bash scripts/sync-secrets.sh` to copy all three to production.
 
 ```js
 import { sendPush } from './push.mjs'
