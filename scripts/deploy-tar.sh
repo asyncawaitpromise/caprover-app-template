@@ -76,6 +76,8 @@ if $DRY_RUN; then
   exit 0
 fi
 
+require_caprover_session "$CAPROVER_NAME"
+
 # --- Build tar ---
 # Excludes match .dockerignore, plus dist/ (rebuilt by Docker) and the tar itself.
 echo ""

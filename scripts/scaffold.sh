@@ -68,6 +68,7 @@ if [[ -z "$CAPROVER_NAME" ]]; then
   exit 1
 fi
 echo "    using machine '$CAPROVER_NAME'"
+$DRY_RUN || require_caprover_session "$CAPROVER_NAME"
 
 cap_api() {
   local method="$1" path="$2" body="${3:-}"

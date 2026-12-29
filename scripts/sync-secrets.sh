@@ -137,6 +137,7 @@ if ! $GH_ONLY; then
     echo "       Run: caprover login" >&2
     exit 1
   fi
+  $DRY_RUN || require_caprover_session "$CAPROVER_NAME"
 fi
 
 # ============================================================
