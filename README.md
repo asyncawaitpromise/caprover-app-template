@@ -37,12 +37,14 @@ Netlify and Vercel are great for static sites and serverless functions. This tem
 │   │   ├── components/      # Navbar, AuthWrapper (route guards)
 │   │   ├── routes/          # Home, Dashboard, SignIn, SignUp, Settings, AuthCallback
 │   │   ├── services/        # apiClient.ts — typed fetch wrapper
+│   │   ├── offline/         # Local store + sync loop for the widgets example
 │   │   └── store/           # authStore.ts — Zustand auth + theme state
 │   ├── vite.config.ts       # Proxies /api → :8080 in dev
 │   └── tailwind.config.js
 ├── routes/
 │   ├── auth.mjs             # Signup, signin, OAuth, /me, /profile
-│   └── sse.mjs              # GET /api/sse/stream — per-user event stream
+│   ├── sse.mjs              # GET /api/sse/stream — per-user event stream
+│   └── widgets.mjs          # Offline-first example resource
 ├── middlewares/
 │   ├── requireAuth.mjs
 │   └── requireAdmin.mjs
@@ -211,6 +213,30 @@ share_target: { action: '/share', method: 'GET', params: { title: 'title', text:
 // Long-press actions on the home screen icon
 shortcuts: [{ name: 'Dashboard', url: '/dashboard' }],
 ```
+
+## Offline-first data
+
+`/widgets` is a worked example of data that keeps working with no connection. Copy it for your own resources, or delete it.
+
+**How it works**
+
+- The UI reads from IndexedDB (`client/src/offline/widgetStore.ts`), never straight from the API.
+- A write is applied locally at once and its record id goes into an outbox. Ids are UUIDs made by the client.
+- The sync loop (`useWidgetSync.ts`) sends the outbox, then fetches `GET /api/widgets?since=<cursor>` for anything missed. It runs after each write, when the connection or tab returns, on SSE change events and every 30 s, with backoff after failures.
+- `PUT` and `DELETE` are safe to retry, so a lost response can't create duplicates.
+- A badge in the navbar shows "Offline" and the number of unsent changes.
+
+**Conflicts: last write wins**, by the time the edit was made (`updatedAt`), for the whole record. Change `resolveConflict` in `routes/widgets.mjs` to merge per field. Because the time comes from the device, a badly set clock skews who wins (the server caps it at 5 minutes ahead).
+
+**Sign-in and data on the device**
+
+- An expired token pauses the outbox. Signing in again sends it.
+- Signing out deletes the local copy if everything was sent. Unsent changes stay on the device until that account signs in there again.
+- A change the server refuses (for example, failed validation) is kept, marked "couldn't sync" and not retried until edited.
+
+**Limits:** deleted rows are kept forever as tombstones, and browsers may evict IndexedDB data on a device that is short of space.
+
+**Removing it:** delete `client/src/offline/`, `client/src/routes/Widgets.tsx`, `client/src/components/SyncStatus.tsx`, `routes/widgets.mjs` and its test, then the lines that refer to them in `App.tsx`, `Navbar.tsx`, `index.mjs` and `db.mjs`, and the `idb` dependency.
 
 ## Performance and resource usage
 

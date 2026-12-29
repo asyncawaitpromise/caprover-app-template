@@ -5,7 +5,7 @@ import fs from 'fs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-const dataDir = path.join(__dirname, 'data');
+const dataDir = process.env.DATA_DIR || path.join(__dirname, 'data');
 fs.mkdirSync(dataDir, { recursive: true });
 
 const db = new Database(path.join(dataDir, 'app.db'));
@@ -33,6 +33,20 @@ db.exec(`
     created_at       TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE(provider, provider_user_id)
   );
+
+  -- Example offline-first resource (see routes/widgets.mjs). Ids come from the
+  -- client; deleted rows stay as tombstones so other devices learn about them.
+  CREATE TABLE IF NOT EXISTS widgets (
+    id         TEXT NOT NULL,
+    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title      TEXT NOT NULL,
+    done       INTEGER NOT NULL DEFAULT 0,
+    deleted    INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    seq        INTEGER NOT NULL,
+    PRIMARY KEY (user_id, id)
+  );
+  CREATE INDEX IF NOT EXISTS widgets_changes ON widgets (user_id, seq);
 
   CREATE TABLE IF NOT EXISTS oauth_state (
     state      TEXT PRIMARY KEY,

@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
-import { Home, Settings, LogOut, User } from 'react-feather'
+import { Home, List, Settings, LogOut, User } from 'react-feather'
 import { useAuthStore } from '../store/authStore.ts'
+import SyncStatus from './SyncStatus.tsx'
 
 export default function Navbar() {
   const { user, token, signOut } = useAuthStore()
@@ -15,6 +16,7 @@ export default function Navbar() {
       <div className="navbar-end gap-2">
         {isAuthenticated ? (
           <>
+            <SyncStatus />
             <Link to="/dashboard" className="btn btn-ghost btn-sm gap-1 hidden sm:flex">
               <Home size={15} />
               Dashboard
@@ -29,6 +31,11 @@ export default function Navbar() {
                 className="menu menu-sm dropdown-content mt-3 z-[1] p-2 shadow bg-base-100 rounded-box w-48"
               >
                 <li className="menu-title text-xs opacity-50 truncate px-4 py-1">{user.email}</li>
+                <li>
+                  <Link to="/widgets">
+                    <List size={14} /> Widgets
+                  </Link>
+                </li>
                 <li>
                   <Link to="/settings">
                     <Settings size={14} /> Settings

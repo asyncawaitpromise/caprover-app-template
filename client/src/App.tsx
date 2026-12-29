@@ -10,6 +10,8 @@ import SignUp from './routes/SignUp.tsx'
 import Settings from './routes/Settings.tsx'
 import AuthCallback from './routes/AuthCallback.tsx'
 import UpdatePrompt from './components/UpdatePrompt.tsx'
+import Widgets from './routes/Widgets.tsx'
+import { useWidgetSync } from './offline/useWidgetSync.ts'
 
 // Catches render errors anywhere in the tree and shows a fallback UI.
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
@@ -44,6 +46,9 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
 const ThemedApp = () => {
   const { user, initialize, preferredTheme, setPreferredTheme } = useAuthStore()
 
+  // Offline-first example: keeps the local widget store in step with the server
+  useWidgetSync()
+
   // Validate stored token against the server on startup
   useEffect(() => {
     initialize()
@@ -62,6 +67,7 @@ const ThemedApp = () => {
         <Routes>
           <Route path="/" element={<OptionalRoute><Home /></OptionalRoute>} />
           <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+          <Route path="/widgets" element={<ProtectedRoute><Widgets /></ProtectedRoute>} />
           <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
           <Route path="/signin" element={<PublicOnlyRoute><SignIn /></PublicOnlyRoute>} />
           <Route path="/signup" element={<PublicOnlyRoute><SignUp /></PublicOnlyRoute>} />

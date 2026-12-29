@@ -5,6 +5,7 @@
     "dev:local": "nodemon dev-local.mjs",
     "build": "pnpm --prefix client build",
     "serve": "node index.mjs",
+    "test": "vitest run",
     "postinstall": "node scripts/postinstall.mjs"
   },
   "dependencies": {
