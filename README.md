@@ -67,6 +67,7 @@ Netlify and Vercel are great for static sites and serverless functions. This tem
 │   └── preview.yml          # Push to branch → ephemeral preview app
 ├── db.mjs                   # SQLite schema + connection singleton
 ├── events.mjs               # EventEmitter singleton for SSE
+├── env.mjs                  # Loads .env.local before anything else
 ├── index.mjs                # Express server entry point
 └── Dockerfile               # Multi-stage: client build → production server
 ```
