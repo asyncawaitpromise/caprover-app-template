@@ -1,8 +1,39 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    VitePWA({
+      // A new version waits until the user accepts it (see UpdatePrompt.tsx).
+      registerType: 'prompt',
+      // App name, colors and icons. Keep theme_color in step with index.html.
+      manifest: {
+        name: 'My App',
+        short_name: 'My App',
+        description: 'My App',
+        id: '/',
+        start_url: '/',
+        display: 'standalone',
+        theme_color: '#0f172a',
+        background_color: '#0f172a',
+        icons: [
+          { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+          { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+          { src: '/icons/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
+      },
+      // Precaches the built app shell only. There is deliberately no runtimeCaching,
+      // so API responses and the SSE stream always go to the network.
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        navigateFallback: '/index.html',
+        // These are server routes (OAuth redirects navigate to /api/...), not app pages.
+        navigateFallbackDenylist: [/^\/api\//, /^\/health$/],
+      },
+    }),
+  ],
   build: {
     outDir: '../dist',
     emptyOutDir: true,

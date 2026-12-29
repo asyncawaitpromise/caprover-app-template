@@ -192,6 +192,26 @@ const es = new EventSource(`/api/sse/stream?token=${token}`)
 es.addEventListener('update', (e) => console.log(JSON.parse(e.data)))
 ```
 
+## Installable app (PWA)
+
+The production build is installable on phones and desktops and opens without a network. It is configured by `VitePWA` in `client/vite.config.ts`.
+
+- **What is cached:** only the built app shell (HTML, JS, CSS, icons). Nothing under `/api`, including the SSE stream, is ever cached.
+- **Updates:** after a deploy, open clients show a "New version available" toast. The new version takes over when the user picks Reload.
+- **Name and colors:** edit `manifest` in `client/vite.config.ts`, and the `<title>`, `theme-color` and `apple-mobile-web-app-title` tags in `client/index.html`.
+- **Icons:** replace the files in `client/public/icons/`: `icon.svg`, `icon-192.png`, `icon-512.png`, `apple-touch-icon.png` (180×180) and `icon-maskable-512.png` (full-bleed, with the mark inside the central 80%). `icon-maskable.svg` is the source for the last two.
+- **Testing:** the service worker is not active under `pnpm dev`. Run `pnpm build && pnpm serve` and open `http://localhost:8080`. Installing from another device needs HTTPS.
+- **Turning it off:** add `selfDestroying: true` to the `VitePWA` options and deploy. That unregisters the service worker from browsers that already have it. Deleting the plugin outright would leave them serving the old cached app.
+
+Two optional manifest entries are not enabled by default:
+
+```ts
+// "Share → My App" from other phone apps opens /share?title=&text=&url= (add a /share route to handle it)
+share_target: { action: '/share', method: 'GET', params: { title: 'title', text: 'text', url: 'url' } },
+// Long-press actions on the home screen icon
+shortcuts: [{ name: 'Dashboard', url: '/dashboard' }],
+```
+
 ## Performance and resource usage
 
 ### Memory footprint

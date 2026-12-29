@@ -9,6 +9,7 @@ import SignIn from './routes/SignIn.tsx'
 import SignUp from './routes/SignUp.tsx'
 import Settings from './routes/Settings.tsx'
 import AuthCallback from './routes/AuthCallback.tsx'
+import UpdatePrompt from './components/UpdatePrompt.tsx'
 
 // Catches render errors anywhere in the tree and shows a fallback UI.
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
@@ -77,6 +78,7 @@ const ThemedApp = () => {
           } />
         </Routes>
       </BrowserRouter>
+      <UpdatePrompt />
     </div>
   )
 }
