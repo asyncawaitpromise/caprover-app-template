@@ -124,6 +124,26 @@ describe('widget store', () => {
     expect(await store.counts()).toEqual({ pending: 0, failed: 0 })
   })
 
+  it('restores a discarded record even if a fetch was in flight', async () => {
+    const store = await freshStore()
+    const server = fakeServer()
+    await store.create('keep')
+    await store.sync(server.send)
+    const [{ id }] = await store.list()
+    await store.remove(id)
+    await store.sync((path, init) => (init?.method === 'DELETE' ? answer(400)(path) : server.send(path, init)))
+    let discarded = false
+    await store.sync(async (path, init) => {
+      const res = await server.send(path, init)
+      if (!discarded) {
+        discarded = true
+        await store.discardFailed()
+      }
+      return res
+    })
+    expect((await store.list()).map((w) => w.title)).toEqual(['keep'])
+  })
+
   it('clears the local copy only when nothing is waiting to be sent', async () => {
     const userId = `user-${userCount++}`
     const server = fakeServer()

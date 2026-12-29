@@ -127,6 +127,11 @@ export async function openWidgetStore(userId: string) {
       const page = (await res.json()) as { changes: Widget[]; cursor: number; hasMore: boolean }
 
       const tx = db.transaction(['widgets', 'outbox', 'meta'], 'readwrite')
+      // The cursor was reset while we were fetching (a discard): this page is stale
+      if (((await tx.objectStore('meta').get('cursor')) ?? 0) !== since) {
+        await tx.done
+        continue
+      }
       for (const change of page.changes) {
         // Records with unsent edits are settled by the server's reply to the push
         if (!(await tx.objectStore('outbox').get(change.id))) await tx.objectStore('widgets').put(change)
