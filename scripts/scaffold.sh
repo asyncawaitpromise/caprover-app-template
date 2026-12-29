@@ -12,6 +12,8 @@
 
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/caprover-cli.sh"
+
 ENV_FILE=".env.local"
 DRY_RUN=false
 
@@ -57,7 +59,7 @@ CUSTOM_DOMAIN="${APP_NAME}.${APP_DOMAIN}"
 # ============================================================
 echo "==> Verifying caprover CLI login for $CAPROVER_URL..."
 
-CAPROVER_NAME=$(caprover ls 2>/dev/null \
+CAPROVER_NAME=$(caprover_list \
   | awk -v url="${CAPROVER_URL%/}" '$0 ~ url { print $2 }')
 
 if [[ -z "$CAPROVER_NAME" ]]; then
@@ -66,6 +68,7 @@ if [[ -z "$CAPROVER_NAME" ]]; then
   exit 1
 fi
 echo "    using machine '$CAPROVER_NAME'"
+$DRY_RUN || require_caprover_session "$CAPROVER_NAME"
 
 cap_api() {
   local method="$1" path="$2" body="${3:-}"
@@ -75,7 +78,7 @@ cap_api() {
     [[ -n "$body" ]] && echo "            $body"
     return
   fi
-  caprover api \
+  caprover_api \
     --caproverName "$CAPROVER_NAME" \
     --method "$method" \
     --path "$cli_path" \
@@ -105,7 +108,8 @@ for key in JWT_SECRET PORT ADMIN_USERS \
            GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET \
            GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET \
            DISCORD_CLIENT_ID DISCORD_CLIENT_SECRET \
-           OAUTH_CALLBACK_BASE OAUTH_REDIRECT_URL; do
+           OAUTH_CALLBACK_BASE OAUTH_REDIRECT_URL \
+           VAPID_PUBLIC_KEY VAPID_PRIVATE_KEY VAPID_SUBJECT; do
   val="$(get $key)"
   [[ -z "$val" ]] && continue
   ENV_JSON=$(jq -n \
@@ -140,7 +144,7 @@ if $DRY_RUN; then
   APP_CONFIG="$DEFAULT_APP_CONFIG"
 else
   TMPFILE=$(mktemp)
-  caprover api \
+  caprover_api \
     --caproverName "$CAPROVER_NAME" \
     --method GET \
     --path /user/apps/appDefinitions \

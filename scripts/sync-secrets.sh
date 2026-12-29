@@ -17,6 +17,8 @@
 
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/caprover-cli.sh"
+
 ENV_FILE=".env.local"
 DRY_RUN=false
 GH_ONLY=false
@@ -74,6 +76,11 @@ ROUTING=(
   "OAUTH_CALLBACK_BASE:y:y"
   "OAUTH_REDIRECT_URL:y:y"
 
+  # Web Push — runtime, needed in container
+  "VAPID_PUBLIC_KEY:y:y"
+  "VAPID_PRIVATE_KEY:y:y"
+  "VAPID_SUBJECT:y:y"
+
   # CapRover infra — used by CI to deploy, not injected into the running app
   "CAPROVER_URL:y:n"
   "CAPROVER_PASSWORD:y:n"
@@ -83,6 +90,17 @@ ROUTING=(
   # GHCR image pull auth — CI only
   "GITHUB_OWNER:n:n"   # built-in as github.repository_owner in CI
   "GHCR_TOKEN:y:n"
+
+  # `pnpm share` — used on your machine only, never synced anywhere
+  "CF_API_TOKEN:n:n"
+  "CF_TUNNEL_HOSTNAME:n:n"
+  "CF_ACCESS_EMAILS:n:n"
+  "CF_TEAM_NAME:n:n"
+  "CF_ACCOUNT_ID:n:n"
+  "CF_ZONE_ID:n:n"
+  "CF_TUNNEL_ID:n:n"
+  "CF_TUNNEL_TOKEN:n:n"
+  "CF_LINK_SECRET:n:n"
 )
 
 # Build derived lists from the routing table
@@ -128,13 +146,14 @@ if ! $GH_ONLY; then
     fi
   done
 
-  CAPROVER_NAME=$(caprover ls 2>/dev/null \
+  CAPROVER_NAME=$(caprover_list \
     | awk -v url="${CAPROVER_URL%/}" '$0 ~ url { print $2 }')
   if [[ -z "$CAPROVER_NAME" ]]; then
     echo "Error: no caprover CLI session found for $CAPROVER_URL" >&2
     echo "       Run: caprover login" >&2
     exit 1
   fi
+  $DRY_RUN || require_caprover_session "$CAPROVER_NAME"
 fi
 
 # ============================================================
@@ -181,7 +200,7 @@ if ! $GH_ONLY; then
     echo "  [dry-run] Would set: $(echo "$ENV_JSON" | jq -r '[.[].key] | join(", ")')"
   else
     TMPFILE=$(mktemp)
-    caprover api \
+    caprover_api \
       --caproverName "$CAPROVER_NAME" \
       --method GET \
       --path /user/apps/appDefinitions \
@@ -202,7 +221,7 @@ if ! $GH_ONLY; then
     # envVars — this preserves instanceCount, volumes, and everything else.
     APP_CONFIG=$(echo "$EXISTING" | jq --argjson env "$ENV_JSON" '.envVars = $env')
 
-    caprover api \
+    caprover_api \
       --caproverName "$CAPROVER_NAME" \
       --method POST \
       --path /user/apps/appDefinitions/update \

@@ -1,0 +1,5 @@
+{
+  "port": 8099,
+  "build": "pnpm build",
+  "start": "node index.mjs"
+}

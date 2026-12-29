@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { disablePush } from '../push/push.ts'
 
 export interface User {
   id: string
@@ -38,19 +39,21 @@ export const useAuthStore = create<AuthState>()(
       preferredTheme: 'night',
 
       initialize: async () => {
-        const { token } = get()
+        const { token, user } = get()
         if (!token) {
           set({ isInitialized: true })
           return
         }
-        set({ isLoading: true })
+        // With a stored user the app can render at once (and offline); the
+        // token is still checked against the server in the background.
+        set(user ? { isInitialized: true } : { isLoading: true })
         try {
           const res = await fetch('/api/auth/me', {
             headers: { Authorization: `Bearer ${token}` },
           })
-          if (!res.ok) {
+          if (res.status === 401) {
             set({ user: null, token: null })
-          } else {
+          } else if (res.ok) {
             const data = await res.json() as { user: User }
             set({ user: data.user })
           }
@@ -100,6 +103,8 @@ export const useAuthStore = create<AuthState>()(
       },
 
       signOut: () => {
+        // Stop this device receiving the account's notifications
+        void disablePush(get().token)
         set({ user: null, token: null })
       },
 

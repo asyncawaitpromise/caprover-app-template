@@ -37,23 +37,28 @@ Netlify and Vercel are great for static sites and serverless functions. This tem
 │   │   ├── components/      # Navbar, AuthWrapper (route guards)
 │   │   ├── routes/          # Home, Dashboard, SignIn, SignUp, Settings, AuthCallback
 │   │   ├── services/        # apiClient.ts — typed fetch wrapper
+│   │   ├── offline/         # Local store + sync loop for the widgets example
 │   │   └── store/           # authStore.ts — Zustand auth + theme state
 │   ├── vite.config.ts       # Proxies /api → :8080 in dev
 │   └── tailwind.config.js
 ├── routes/
 │   ├── auth.mjs             # Signup, signin, OAuth, /me, /profile
-│   └── sse.mjs              # GET /api/sse/stream — per-user event stream
+│   ├── sse.mjs              # GET /api/sse/stream — per-user event stream
+│   └── widgets.mjs          # Offline-first example resource
 ├── middlewares/
 │   ├── requireAuth.mjs
 │   └── requireAdmin.mjs
 ├── scripts/
 │   ├── scaffold.sh          # One-time CapRover app setup
 │   ├── deploy-tar.sh        # Manual deploy via tarball (no CI or registry needed)
+│   ├── share/               # pnpm share: Cloudflare Tunnel sharing
 │   ├── sync-secrets.sh      # Push .env.local → GitHub Secrets + CapRover
 │   ├── env-crypt.sh         # GPG-encrypt .env.local for git storage
 │   ├── bootstrap.sh         # Decrypt .env.local on a new machine
 │   ├── localDev.mjs         # Seeds dev user, auto-generates JWT_SECRET
 │   └── postinstall.mjs      # Rebuilds better-sqlite3 on Android/Termux
+├── worker/gate.js           # Cloudflare Worker for magic links (pnpm share --link)
+├── share.config.json        # Port and commands used by pnpm share
 ├── captain-definition       # Tells CapRover to build using ./Dockerfile (used by deploy-tar.sh)
 ├── config/
 │   └── admins.json          # Static admin email allowlist
@@ -90,6 +95,8 @@ pnpm dev
 # Backend:  http://localhost:8080
 # Frontend: http://localhost:5173 (proxies /api to :8080)
 ```
+
+The dev server listens on all interfaces (`host: true`), so it is reachable from outside a container or VM. To proxy `/api` somewhere other than `http://localhost:8080` (e.g. a container hostname or remote backend), set `API_PROXY_TARGET` before starting, e.g. `API_PROXY_TARGET=http://backend:8080 pnpm dev`.
 
 The `dev` script uses `nodemon` for the backend and `vite` for the frontend via `concurrently`. A dev user (`dev@local`) is seeded automatically and a `JWT_SECRET` is generated if one is not set.
 
@@ -152,6 +159,7 @@ See `.env.example` for the full list. Key variables:
 | `GITHUB_CLIENT_ID` / `_SECRET` | GitHub OAuth app credentials |
 | `DISCORD_CLIENT_ID` / `_SECRET` | Discord OAuth app credentials |
 | `OAUTH_CALLBACK_BASE` | Public base URL (e.g. `https://myapp.example.com`) |
+| `VAPID_PUBLIC_KEY` / `_PRIVATE_KEY` / `_SUBJECT` | Web Push (optional) |
 | `CAPROVER_URL` | CapRover dashboard URL |
 | `CAPROVER_PASSWORD` | CapRover admin password |
 | `CAPROVER_APP` | App name in CapRover |
@@ -189,6 +197,135 @@ appEvents.emit(`update:${userId}`, { type: 'notification', data: { msg: 'Hello!'
 const es = new EventSource(`/api/sse/stream?token=${token}`)
 es.addEventListener('update', (e) => console.log(JSON.parse(e.data)))
 ```
+
+## Installable app (PWA)
+
+The production build is installable on phones and desktops and opens without a network. It is configured by `VitePWA` in `client/vite.config.ts`.
+
+- **What is cached:** only the built app shell (HTML, JS, CSS, icons). Nothing under `/api`, including the SSE stream, is ever cached.
+- **Updates:** after a deploy, open clients show a "New version available" toast. The new version takes over when the user picks Reload.
+- **Name and colors:** edit `manifest` in `client/vite.config.ts`, and the `<title>`, `theme-color` and `apple-mobile-web-app-title` tags in `client/index.html`.
+- **Icons:** replace the files in `client/public/icons/`: `icon.svg`, `icon-192.png`, `icon-512.png`, `apple-touch-icon.png` (180×180) and `icon-maskable-512.png` (full-bleed, with the mark inside the central 80%). `icon-maskable.svg` is the source for the last two.
+- **Testing:** the service worker is not active under `pnpm dev`. Run `pnpm build && pnpm serve` and open `http://localhost:8080`. Installing from another device needs HTTPS.
+- **Turning it off:** add `selfDestroying: true` to the `VitePWA` options and deploy. That unregisters the service worker from browsers that already have it. Deleting the plugin outright would leave them serving the old cached app.
+
+Two optional manifest entries are not enabled by default:
+
+```ts
+// "Share → My App" from other phone apps opens /share?title=&text=&url= (add a /share route to handle it)
+share_target: { action: '/share', method: 'GET', params: { title: 'title', text: 'text', url: 'url' } },
+// Long-press actions on the home screen icon
+shortcuts: [{ name: 'Dashboard', url: '/dashboard' }],
+```
+
+## Offline-first data
+
+`/widgets` is a worked example of data that keeps working with no connection. Copy it for your own resources, or delete it.
+
+**How it works**
+
+- The UI reads from IndexedDB (`client/src/offline/widgetStore.ts`), never straight from the API.
+- A write is applied locally at once and its record id goes into an outbox. Ids are UUIDs made by the client.
+- The sync loop (`useWidgetSync.ts`) sends the outbox, then fetches `GET /api/widgets?since=<cursor>` for anything missed. It runs after each write, when the connection or tab returns, on SSE change events and every 30 s, with backoff after failures.
+- Every write carries an `Idempotency-Key`, so a retry after a lost response is applied once (keys are kept 30 days).
+- A badge in the navbar shows "Offline" and the number of unsent changes.
+
+**Conflicts: last write wins**, by the time the edit was made (`updatedAt`), for the whole record. Change `resolveConflict` in `routes/widgets.mjs` to merge per field. Because the time comes from the device, a badly set clock skews who wins (the server caps it at 5 minutes ahead).
+
+**Sign-in and data on the device**
+
+- An expired token pauses the outbox. Signing in again sends it.
+- Signing out clears the local copy if everything was sent. Unsent changes stay on the device until that account signs in there again.
+- A change the server refuses as invalid (400, 413, 422) is kept and marked "couldn't sync"; the widgets page offers Retry or Discard. Other errors are retried with backoff.
+
+**Limits:** deleted rows are kept forever as tombstones, and browsers may evict IndexedDB data on a device that is short of space.
+
+**Removing it:** delete `client/src/offline/`, `client/src/routes/Widgets.tsx`, `client/src/components/SyncStatus.tsx`, `routes/widgets.mjs` and its test, then the lines that refer to them in `App.tsx`, `Navbar.tsx`, `index.mjs` and `db.mjs`, and the `idb` dependency.
+
+## Web push notifications
+
+Optional, and off until the VAPID keys and subject are set. Users turn it on per device under Settings → Notifications; permission is only requested when they flip the toggle.
+
+```bash
+pnpm exec web-push generate-vapid-keys   # put both values in .env.local
+```
+
+`VAPID_SUBJECT` is required too: a `mailto:` or `https:` URL you control (Apple rejects placeholder or localhost values). Then run `bash scripts/sync-secrets.sh` to copy all three to production.
+
+```js
+import { sendPush } from './push.mjs'
+await sendPush(userId, { title: 'My App', body: 'You have an update', url: '/dashboard' })
+```
+
+- Notifications can appear on a lock screen. Keep the text generic and put the detail behind the link.
+- Push needs HTTPS (or localhost) and the built app: the service worker is not active under `pnpm dev`.
+- On iPhone and iPad (16.4+) it works only after the app is added to the home screen.
+- Signing out removes that device's subscription. Subscriptions the push service reports as gone (404/410) are deleted.
+
+**Removing it:** delete `push.mjs`, `routes/push.mjs` and its test, `client/src/push/` and `client/public/push-sw.js`, then the lines that refer to them in `index.mjs`, `db.mjs`, `vite.config.ts`, `App.tsx`, `Settings.tsx` and `authStore.ts`, the `VAPID_*` entries in `.env.example` and both scripts, and the `web-push` dependency.
+
+## Share your local app
+
+Optional and off until configured. `pnpm share` builds the app, starts it on `127.0.0.1` and exposes it at your own HTTPS hostname through a [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/). No inbound port is opened, and access is enforced at Cloudflare's edge.
+
+### Setup
+
+You need a domain on Cloudflare and an API token (dashboard → My Profile → API Tokens → Create Custom Token) with:
+
+| Scope | Permission | Needed for |
+|---|---|---|
+| Account | Cloudflare Tunnel: Edit | always |
+| Account | Access: Apps and Policies: Edit | always |
+| Account | Access: Organizations, Identity Providers, and Groups: Edit | always |
+| Zone (that domain only) | DNS: Edit | always |
+| Account | Workers Scripts: Edit | magic links |
+| Zone (that domain only) | Workers Routes: Edit | magic links |
+
+```bash
+# in .env.local
+CF_API_TOKEN=...
+# a hostname with no DNS record yet
+CF_TUNNEL_HOSTNAME=tun.example.com
+CF_ACCESS_EMAILS=you@example.com
+```
+
+```bash
+pnpm share:init    # safe to repeat
+```
+
+It creates the tunnel, the DNS record, a Zero Trust organization and One-time PIN login if you have none, and the Access app. It downloads `cloudflared` to `~/.local/bin` (checksum verified, no sudo) if it isn't installed. A brand new Cloudflare account may need one visit to the Zero Trust dashboard to pick a plan first.
+
+### Use
+
+| Command | Who gets in |
+|---|---|
+| `pnpm share` | people in `CF_ACCESS_EMAILS`, with an emailed one-time code |
+| `pnpm share --link --for 30m` | anyone holding the printed magic link |
+| `pnpm share --open --for 5m` | anyone who knows the hostname |
+
+```bash
+pnpm unshare                                   # stop everything, back to protected
+pnpm share:status
+pnpm tunnel protect on|off|link [--for 15m]    # switch while running
+pnpm tunnel allow|revoke <email>               # and `pnpm tunnel who`
+pnpm tunnel link                               # another magic link
+```
+
+`--for` accepts `90s`, `15m`, `2h`. Link sessions default to 30 minutes and open ones to 5. When time is up, or if the server exits, a background monitor stops the tunnel and the server and resets the hostname to protected. Protected sessions run until `pnpm unshare` unless you pass `--for`.
+
+The port, build command and start command are in `share.config.json`, so other kinds of app work too. The start command must listen on `127.0.0.1` (this server does so when `BIND_HOST` is set).
+
+### Know before sharing
+
+- **Guests reach your local database and `.env.local` settings.** The app runs in production mode, so the passwordless dev login is off, but any account already in `data/app.db` still works. If you have run `pnpm dev:local`, that includes the admin `test@local` with a published password: delete it before using `--link` or `--open`.
+- The `CF_*` values are blanked in the shared server's environment, but the server runs as you and could still read `.env.local`.
+- A tunnel exposes whatever the server does, running as your user. Keep link and open sessions short.
+- Magic links are bearer secrets and can't be revoked one at a time. `pnpm unshare` kills all of them.
+- In link mode every request runs the Worker, so the free plan's 100,000 requests a day applies (beyond that you get errors, not a bill).
+- Revoking someone ends all current logins; others sign in again.
+- Cloudflare's terms don't allow serving video or other bulk non-HTML content through the proxy without their paid media products. Use a VPN for that.
+- After a reboot nothing keeps running, but run `pnpm unshare` to put the hostname back to protected.
+- One hostname serves one app at a time: sharing from another project closes the previous session.
 
 ## Performance and resource usage
 

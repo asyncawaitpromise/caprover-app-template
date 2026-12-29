@@ -83,13 +83,17 @@ app.use(express.static(path.join(__dirname, 'dist')));
 // --- API routes ---
 import authRouter from './routes/auth.mjs';
 import sseRouter from './routes/sse.mjs';
+import widgetsRouter from './routes/widgets.mjs';
+import pushRouter from './routes/push.mjs';
 
 app.use('/api/auth', authRouter);
 app.use('/api/sse', sseRouter);
+app.use('/api/widgets', widgetsRouter);
+app.use('/api/push', pushRouter);
 
 // Add your own routes here:
-//   import widgetsRouter from './routes/widgets.mjs';
-//   app.use('/api/widgets', widgetsRouter);
+//   import thingsRouter from './routes/things.mjs';
+//   app.use('/api/things', thingsRouter);
 
 app.get('/health', (_req, res) => res.json({ status: 'ok' }));
 
@@ -107,4 +111,7 @@ app.use((err, _req, res, _next) => {
 });
 
 const PORT = process.env.PORT || 8080;
-app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+// BIND_HOST limits which interface is listened on (`pnpm share` uses 127.0.0.1)
+const onListening = () => console.log(`Server running on port ${PORT}`);
+if (process.env.BIND_HOST) app.listen(PORT, process.env.BIND_HOST, onListening);
+else app.listen(PORT, onListening);
