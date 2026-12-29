@@ -1,12 +1,11 @@
-import dotenv from 'dotenv';
+// First, so that modules reading process.env as they load see .env.local
+import './env.mjs';
 import express from 'express';
 import cors from 'cors';
 import path from 'path';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { fileURLToPath } from 'url';
-
-dotenv.config({ path: '.env.local' });
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
