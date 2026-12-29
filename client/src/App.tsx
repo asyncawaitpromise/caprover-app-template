@@ -12,6 +12,7 @@ import AuthCallback from './routes/AuthCallback.tsx'
 import UpdatePrompt from './components/UpdatePrompt.tsx'
 import Widgets from './routes/Widgets.tsx'
 import { useWidgetSync } from './offline/useWidgetSync.ts'
+import { usePushUpkeep } from './push/usePushUpkeep.ts'
 
 // Catches render errors anywhere in the tree and shows a fallback UI.
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
@@ -48,6 +49,9 @@ const ThemedApp = () => {
 
   // Offline-first example: keeps the local widget store in step with the server
   useWidgetSync()
+
+  // Web Push: keep this device's subscription in step with who is signed in
+  usePushUpkeep()
 
   // Validate stored token against the server on startup
   useEffect(() => {

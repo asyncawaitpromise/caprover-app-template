@@ -57,6 +57,16 @@ db.exec(`
   );
   DELETE FROM widget_writes WHERE created_at < datetime('now', '-30 days');
 
+  -- Web Push: one row per browser or installed app that asked for notifications
+  CREATE TABLE IF NOT EXISTS push_subscriptions (
+    endpoint   TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    p256dh     TEXT NOT NULL,
+    auth       TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS push_subscriptions_user ON push_subscriptions (user_id);
+
   CREATE TABLE IF NOT EXISTS oauth_state (
     state      TEXT PRIMARY KEY,
     provider   TEXT NOT NULL,

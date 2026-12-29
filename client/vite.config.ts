@@ -30,6 +30,8 @@ export default defineConfig({
       // so API responses and the SSE stream always go to the network.
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        // Web Push handlers live in client/public/push-sw.js
+        importScripts: ['/push-sw.js'],
         navigateFallback: '/index.html',
         // Not app pages, so they must reach the network: server routes (OAuth
         // redirects navigate to /api/...) and paths handled by a proxy in front

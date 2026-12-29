@@ -156,6 +156,7 @@ See `.env.example` for the full list. Key variables:
 | `GITHUB_CLIENT_ID` / `_SECRET` | GitHub OAuth app credentials |
 | `DISCORD_CLIENT_ID` / `_SECRET` | Discord OAuth app credentials |
 | `OAUTH_CALLBACK_BASE` | Public base URL (e.g. `https://myapp.example.com`) |
+| `VAPID_PUBLIC_KEY` / `_PRIVATE_KEY` / `_SUBJECT` | Web Push (optional) |
 | `CAPROVER_URL` | CapRover dashboard URL |
 | `CAPROVER_PASSWORD` | CapRover admin password |
 | `CAPROVER_APP` | App name in CapRover |
@@ -237,6 +238,28 @@ shortcuts: [{ name: 'Dashboard', url: '/dashboard' }],
 **Limits:** deleted rows are kept forever as tombstones, and browsers may evict IndexedDB data on a device that is short of space.
 
 **Removing it:** delete `client/src/offline/`, `client/src/routes/Widgets.tsx`, `client/src/components/SyncStatus.tsx`, `routes/widgets.mjs` and its test, then the lines that refer to them in `App.tsx`, `Navbar.tsx`, `index.mjs` and `db.mjs`, and the `idb` dependency.
+
+## Web push notifications
+
+Optional, and off until VAPID keys are set. Users turn it on per device under Settings → Notifications; permission is only requested when they flip the toggle.
+
+```bash
+pnpm exec web-push generate-vapid-keys   # put both values in .env.local
+```
+
+Set `VAPID_SUBJECT` to a `mailto:` or `https:` URL you control (Apple rejects placeholder or localhost values), then run `bash scripts/sync-secrets.sh` to copy all three to production.
+
+```js
+import { sendPush } from './push.mjs'
+await sendPush(userId, { title: 'My App', body: 'You have an update', url: '/dashboard' })
+```
+
+- Notifications can appear on a lock screen. Keep the text generic and put the detail behind the link.
+- Push needs HTTPS (or localhost) and the built app: the service worker is not active under `pnpm dev`.
+- On iPhone and iPad (16.4+) it works only after the app is added to the home screen.
+- Signing out removes that device's subscription. Subscriptions the push service reports as gone (404/410) are deleted.
+
+**Removing it:** delete `push.mjs`, `routes/push.mjs` and its test, `client/src/push/` and `client/public/push-sw.js`, then the lines that refer to them in `index.mjs`, `db.mjs`, `vite.config.ts`, `App.tsx`, `Settings.tsx` and `authStore.ts`, the `VAPID_*` entries in `.env.example` and both scripts, and the `web-push` dependency.
 
 ## Performance and resource usage
 

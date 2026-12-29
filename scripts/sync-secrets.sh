@@ -76,6 +76,11 @@ ROUTING=(
   "OAUTH_CALLBACK_BASE:y:y"
   "OAUTH_REDIRECT_URL:y:y"
 
+  # Web Push — runtime, needed in container
+  "VAPID_PUBLIC_KEY:y:y"
+  "VAPID_PRIVATE_KEY:y:y"
+  "VAPID_SUBJECT:y:y"
+
   # CapRover infra — used by CI to deploy, not injected into the running app
   "CAPROVER_URL:y:n"
   "CAPROVER_PASSWORD:y:n"

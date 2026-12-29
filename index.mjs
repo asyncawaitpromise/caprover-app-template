@@ -84,10 +84,12 @@ app.use(express.static(path.join(__dirname, 'dist')));
 import authRouter from './routes/auth.mjs';
 import sseRouter from './routes/sse.mjs';
 import widgetsRouter from './routes/widgets.mjs';
+import pushRouter from './routes/push.mjs';
 
 app.use('/api/auth', authRouter);
 app.use('/api/sse', sseRouter);
 app.use('/api/widgets', widgetsRouter);
+app.use('/api/push', pushRouter);
 
 // Add your own routes here:
 //   import thingsRouter from './routes/things.mjs';

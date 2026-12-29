@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { Save } from 'react-feather'
 import { useAuthStore } from '../store/authStore.ts'
 import Navbar from '../components/Navbar.tsx'
+import NotificationSettings from '../push/NotificationSettings.tsx'
 
 const THEMES = [
   'light', 'dark', 'cupcake', 'bumblebee', 'emerald', 'corporate',
@@ -87,6 +88,8 @@ export default function Settings() {
             {status === 'saved' ? 'Saved!' : 'Save changes'}
           </button>
         </form>
+
+        <NotificationSettings />
       </main>
     </div>
   )

@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { disablePush } from '../push/push.ts'
 
 export interface User {
   id: string
@@ -102,6 +103,8 @@ export const useAuthStore = create<AuthState>()(
       },
 
       signOut: () => {
+        // Stop this device receiving the account's notifications
+        void disablePush(get().token)
         set({ user: null, token: null })
       },
 
