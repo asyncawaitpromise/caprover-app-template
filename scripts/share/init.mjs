@@ -59,14 +59,13 @@ export async function init() {
   await cloudflare.ensureZeroTrust(cf, account, env.CF_TEAM_NAME || zone.name.split('.')[0]);
   console.log('✓ Zero Trust organization and One-time PIN login');
 
+  await cloudflare.assertRouteFree(cf, zone.id, hostname).catch((error) => {
+    if (error.status !== 403) throw error;
+  });
   const tunnel = await cloudflare.ensureTunnel(cf, account, hostname);
   await cloudflare.ensureDnsRecord(cf, zone.id, hostname, tunnel.id);
   console.log(`✓ tunnel and DNS record for ${hostname}`);
 
-  const existing = await cloudflare.findAccessApp(cf, account, hostname);
-  if (existing && existing.name !== cloudflare.resourceNames(hostname).accessApp) {
-    throw new Error(`an Access application "${existing.name}" already protects ${hostname}; use another hostname or remove it`);
-  }
   await cloudflare.saveAccessApp(cf, account, hostname, emails);
   console.log(`✓ Access login for ${emails.join(', ')}`);
 

@@ -39,7 +39,7 @@ const commands = {
   },
   unshare: session.unshare,
   status: session.status,
-  expire: ([endsAt]) => session.expire(endsAt),
+  monitor: ([hostname, id]) => session.monitor(hostname, id),
   tunnel: ([action, argument], { lifetime }) => {
     if (action === 'protect') return session.protect(argument, lifetime);
     if (action === 'link') return session.link(lifetime);

@@ -29,14 +29,22 @@ export function startDetached(command, args, { logPath, ...options }) {
   return child.pid;
 }
 
-/** Stops a detached process and everything it started (a shell, pnpm, node...). */
-export function stopGroup(pid) {
+const STOP_GRACE_MS = 5000;
+
+/** Stops a detached process and everything it started, forcing it if it won't quit. */
+export async function stopGroup(pid) {
   if (!pid || pid === process.pid) return;
-  try {
-    process.kill(-pid);
-  } catch {
-    // already gone
+  for (const signal of ['SIGTERM', 'SIGKILL']) {
+    try {
+      process.kill(-pid, signal);
+    } catch {
+      return; // already gone
+    }
+    for (const deadline = Date.now() + STOP_GRACE_MS; Date.now() < deadline; await sleep(100)) {
+      if (!isAlive(-pid)) return;
+    }
   }
+  throw new Error(`could not stop process ${pid}: kill it yourself, then run \`pnpm unshare\``);
 }
 
 export function isPortTaken(port) {

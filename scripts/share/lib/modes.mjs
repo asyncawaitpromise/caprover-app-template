@@ -61,11 +61,12 @@ async function guardIsUp(url, mode) {
 
 // Changes take a few seconds to reach the edge. Nothing is called active, and
 // no app is routed, until a stranger's request is actually turned away.
-export async function confirmGuard({ publicUrl }, mode) {
+export async function confirmGuard({ publicUrl }, mode, checkpoint = () => {}) {
   if (mode === OPEN) return;
   const deadline = Date.now() + CONFIRM_TIMEOUT_MS;
   let inARow = 0;
   while (Date.now() < deadline) {
+    checkpoint();
     inARow = (await guardIsUp(publicUrl, mode).catch(() => false)) ? inARow + 1 : 0;
     if (inARow === 3) return;
     await sleep(inARow ? 500 : 1500);

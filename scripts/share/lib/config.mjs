@@ -1,6 +1,6 @@
 // Settings for `pnpm share`: .env.local for Cloudflare, share.config.json for the app.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +15,10 @@ export function loadEnv() {
   const env = {};
   for (const line of readFileSync(envPath, 'utf8').split('\n')) {
     const match = line.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
-    if (match) env[match[1]] = match[2].trim().replace(/^(["'])(.*)\1$/, '$2');
+    if (!match) continue;
+    // Quoted values are taken whole; otherwise " #" starts a comment, as in dotenv
+    const quoted = match[2].trim().match(/^(["'])(.*?)\1/);
+    env[match[1]] = quoted ? quoted[2] : match[2].replace(/(^|\s)#.*$/, '').trim();
   }
   return env;
 }
@@ -56,16 +59,21 @@ export function loadShareConfig() {
   return config;
 }
 
+const stateBase = () =>
+  process.env.SHARE_STATE_DIR || path.join(process.env.XDG_STATE_HOME || path.join(homedir(), '.local/state'), 'share');
+
+/** Every hostname that has ever had a session on this machine. */
+export const knownHostnames = () => (existsSync(stateBase()) ? readdirSync(stateBase()) : []);
+
 // Per user and hostname, not per project: one hostname serves one app at a time,
 // so sharing from another project has to find and close the running session.
 export function statePaths(hostname) {
-  const base = process.env.SHARE_STATE_DIR || path.join(process.env.XDG_STATE_HOME || path.join(homedir(), '.local/state'), 'share');
-  const directory = path.join(base, hostname);
+  const directory = path.join(stateBase(), hostname);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   return {
     session: path.join(directory, 'session.json'),
     serverLog: path.join(directory, 'server.log'),
     connectorLog: path.join(directory, 'connector.log'),
-    timerLog: path.join(directory, 'timer.log'),
+    monitorLog: path.join(directory, 'monitor.log'),
   };
 }

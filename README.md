@@ -215,7 +215,8 @@ You need a domain on Cloudflare and an API token (dashboard → My Profile → A
 ```bash
 # in .env.local
 CF_API_TOKEN=...
-CF_TUNNEL_HOSTNAME=tun.example.com   # must not have a DNS record yet
+# a hostname with no DNS record yet
+CF_TUNNEL_HOSTNAME=tun.example.com
 CF_ACCESS_EMAILS=you@example.com
 ```
 
@@ -241,13 +242,14 @@ pnpm tunnel allow|revoke <email>               # and `pnpm tunnel who`
 pnpm tunnel link                               # another magic link
 ```
 
-`--for` accepts `90s`, `15m`, `2h`. Link sessions default to 30 minutes and open ones to 5; when time is up, the tunnel and the server stop by themselves. Protected sessions run until `pnpm unshare` unless you pass `--for`.
+`--for` accepts `90s`, `15m`, `2h`. Link sessions default to 30 minutes and open ones to 5. When time is up, or if the server exits, a background monitor stops the tunnel and the server and resets the hostname to protected. Protected sessions run until `pnpm unshare` unless you pass `--for`.
 
 The port, build command and start command are in `share.config.json`, so other kinds of app work too. The start command must listen on `127.0.0.1` (this server does so when `BIND_HOST` is set).
 
 ### Know before sharing
 
 - **Guests reach your local database and `.env.local` settings.** The app runs in production mode, so the passwordless dev login is off, but any account already in `data/app.db` still works. If you have run `pnpm dev:local`, that includes the admin `test@local` with a published password: delete it before using `--link` or `--open`.
+- The `CF_*` values are blanked in the shared server's environment, but the server runs as you and could still read `.env.local`.
 - A tunnel exposes whatever the server does, running as your user. Keep link and open sessions short.
 - Magic links are bearer secrets and can't be revoked one at a time. `pnpm unshare` kills all of them.
 - In link mode every request runs the Worker, so the free plan's 100,000 requests a day applies (beyond that you get errors, not a bill).

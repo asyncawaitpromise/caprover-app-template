@@ -1,7 +1,7 @@
 // Runs the real CLI against a stand-in Cloudflare: a fake API, a fake edge that
 // behaves according to what the API was told, and a fake cloudflared.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -111,7 +111,7 @@ const run = (...args) => new Promise((resolve) => {
 });
 
 const writeEnvFile = (extra = '') =>
-  fs.writeFileSync(env.SHARE_ENV_FILE, `CF_API_TOKEN=token\nCF_TUNNEL_HOSTNAME=${HOST}\nCF_ACCESS_EMAILS=me@example.test\n${extra}`);
+  fs.writeFileSync(env.SHARE_ENV_FILE, `CF_API_TOKEN=token\nCF_TUNNEL_HOSTNAME=${HOST}   # inline comment\nCF_ACCESS_EMAILS=me@example.test\n${extra}`);
 const session = () => {
   const file = path.join(env.SHARE_STATE_DIR, HOST, 'session.json');
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
@@ -123,6 +123,15 @@ const until = async (test, ms = 10_000) => {
   for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 100))) if (await test()) return true;
   return false;
 };
+async function withConfig(changes, test) {
+  const original = fs.readFileSync(env.SHARE_CONFIG, 'utf8');
+  fs.writeFileSync(env.SHARE_CONFIG, JSON.stringify({ ...JSON.parse(original), ...changes }));
+  try {
+    await test();
+  } finally {
+    fs.writeFileSync(env.SHARE_CONFIG, original);
+  }
+}
 const visit = (url = '/', headers = {}) => fetch(env.SHARE_PUBLIC_URL + url, { headers, redirect: 'manual' });
 
 beforeAll(async () => {
@@ -149,12 +158,12 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await run('unshare');
   cloud = freshCloud();
   writeEnvFile();
   expect((await run('init')).code).toBe(0);
+  await run('unshare');
   cloud.log = [];
-});
+}, 40_000);
 
 afterAll(async () => {
   await run('unshare');
@@ -242,7 +251,7 @@ describe('sessions', { timeout: 40_000 }, () => {
 
   it('time-boxes less protection, and `protect on` removes that limit again', async () => {
     await run('share');
-    expect(session().endsAt).toBeUndefined();
+    expect(session().endsAt).toBeNull();
     await run('tunnel', 'protect', 'off');
     expect(mode()).toBe('open');
     expect(Date.parse(session().endsAt) - Date.now()).toBeLessThanOrEqual(5 * 60_000);
@@ -268,6 +277,92 @@ describe('sessions', { timeout: 40_000 }, () => {
     expect(code).toBe(1);
     expect(out).toContain('already in use');
     expect(cloud.ingress?.[0].service).toBe('http_status:404');
+  });
+
+  it('keeps the Cloudflare credentials out of the shared app', async () => {
+    const probe = path.join(directory, 'probe.mjs');
+    fs.writeFileSync(probe, `import http from 'node:http';
+      http.createServer((q, r) => r.end(JSON.stringify(Object.entries(process.env).filter(([k, v]) => k.startsWith('CF_') && v && !k.startsWith('CF_API_BASE')))))
+        .listen(process.env.PORT, process.env.BIND_HOST);`);
+    await withConfig({ start: `exec node ${probe}` }, async () => {
+      expect((await run('share')).code).toBe(0);
+      expect(await (await fetch(appUrl())).json()).toEqual([]);
+    });
+  });
+
+  it('stops a server that ignores SIGTERM', async () => {
+    const stubborn = path.join(directory, 'stubborn.mjs');
+    fs.writeFileSync(stubborn, `import http from 'node:http';
+      process.on('SIGTERM', () => {});
+      http.createServer((q, r) => r.end('still here')).listen(process.env.PORT, process.env.BIND_HOST);`);
+    await withConfig({ start: `exec node ${stubborn}` }, async () => {
+      await run('share');
+      const { serverPid } = session();
+      expect((await run('unshare')).code).toBe(0);
+      expect(isAlive(serverPid)).toBe(false);
+    });
+  });
+
+  it('ends the session when the server dies, so nothing else is exposed on its port', async () => {
+    await run('share', '--open');
+    const { serverPid, connectorPid } = session();
+    process.kill(serverPid, 'SIGKILL');
+    expect(await until(() => session() === null, 15_000)).toBe(true);
+    expect([isAlive(connectorPid), appUrl(), mode()]).toEqual([false, false, 'protected']);
+  });
+
+  it('stops the processes even when .env.local has lost its Cloudflare settings', async () => {
+    await run('share', '--open', '--for', '3s');
+    const { serverPid, connectorPid } = session();
+    fs.writeFileSync(env.SHARE_ENV_FILE, '');
+    expect(await until(() => !isAlive(serverPid) && !isAlive(connectorPid), 15_000)).toBe(true);
+    // the monitor read its settings when it started, so it can still restore
+    expect(await until(() => mode() === 'protected')).toBe(true);
+    writeEnvFile();
+    await run('init');
+
+    await run('share', '--open');
+    const running = session();
+    fs.writeFileSync(env.SHARE_ENV_FILE, '');
+    expect((await run('unshare')).code).toBe(1);
+    expect([isAlive(running.serverPid), isAlive(running.connectorPid)]).toEqual([false, false]);
+    writeEnvFile(`CF_ACCOUNT_ID=acc\nCF_ZONE_ID=zone1\nCF_TUNNEL_ID=tun1\nCF_TUNNEL_TOKEN=connector-token\n`);
+  });
+
+  it('closes the session if opening up fails half way', async () => {
+    await run('share');
+    const { serverPid } = session();
+    cloud.denied = ['DELETE /workers/routes'];
+    cloud.routes = [{ id: 'r1', pattern: `${HOST}/*`, script: 'share-gate-share-example-test' }];
+    const { code, out } = await run('tunnel', 'protect', 'off');
+    expect(code).toBe(1);
+    expect(out).toContain('session has been stopped');
+    expect([isAlive(serverPid), appUrl()]).toEqual([false, false]);
+  });
+
+  it("leaves someone else's Worker route and Access app alone", async () => {
+    cloud.routes = [{ id: 'r1', pattern: `${HOST}/*`, script: 'users-own-worker' }];
+    expect((await run('init')).out).toContain('users-own-worker');
+    expect((await run('share', '--link')).code).toBe(1);
+    await run('share', '--open');
+    await run('unshare');
+    expect(cloud.routes).toHaveLength(1);
+
+    cloud.accessApps[0].name = 'their app';
+    const theirs = JSON.stringify(cloud.accessApps);
+    expect((await run('share', '--open')).code).toBe(1);
+    expect(JSON.stringify(cloud.accessApps)).toBe(theirs);
+  });
+
+  it('cleans up after Ctrl-C during setup, and nothing undoes the cleanup', async () => {
+    cloud.edgeBroken = true;
+    const child = spawn(process.execPath, [cli, 'share', '--link'], { env: { ...env, SHARE_CONFIRM_TIMEOUT_MS: '30000' } });
+    const exited = new Promise((resolve) => child.on('exit', resolve));
+    expect(await until(() => cloud.log.includes('login off'))).toBe(true);
+    const { serverPid, connectorPid } = session();
+    child.kill('SIGINT');
+    expect(await exited).toBe(1);
+    expect([isAlive(serverPid), isAlive(connectorPid), appUrl(), mode(), session()]).toEqual([false, false, false, 'protected', null]);
   });
 
   it('allows and revokes people, ending their logins', async () => {

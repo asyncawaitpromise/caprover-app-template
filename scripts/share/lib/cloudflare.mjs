@@ -150,6 +150,10 @@ export async function saveAccessApp(cf, account, hostname, emails) {
   };
   const base = `/accounts/${account}/access/apps`;
   const existing = await findAccessApp(cf, account, hostname);
+  // Never rewrite a login someone else set up
+  if (existing && existing.name !== app.name) {
+    throw new Error(`an Access application "${existing.name}" already protects ${hostname}; use another hostname or remove it`);
+  }
   if (existing) await cf.put(`${base}/${existing.id}`, app, PERMISSIONS.accessApps);
   else await cf.post(base, app, PERMISSIONS.accessApps);
 }
@@ -171,12 +175,26 @@ export async function deployGate(cf, account, hostname, linkSecret) {
   await cf.upload(`/accounts/${account}/workers/scripts/${resourceNames(hostname).worker}`, form, PERMISSIONS.workers);
 }
 
+const findRoute = async (cf, zoneId, hostname) =>
+  (await cf.get(`/zones/${zoneId}/workers/routes`, PERMISSIONS.routes)).find((route) => route.pattern === `${hostname}/*`);
+
+const isOurs = (route, hostname) => route?.script === resourceNames(hostname).worker;
+
+/** Our Worker's route on the hostname, if it is attached. */
 export async function findGateRoute(cf, zoneId, hostname) {
-  const routes = await cf.get(`/zones/${zoneId}/workers/routes`, PERMISSIONS.routes);
-  return routes.find((route) => route.pattern === `${hostname}/*`);
+  const route = await findRoute(cf, zoneId, hostname);
+  return isOurs(route, hostname) ? route : undefined;
+}
+
+export async function assertRouteFree(cf, zoneId, hostname) {
+  const route = await findRoute(cf, zoneId, hostname);
+  if (route && !isOurs(route, hostname)) {
+    throw new Error(`a Workers route for ${hostname}/* already runs "${route.script}"; use another hostname or remove it`);
+  }
 }
 
 export async function attachGate(cf, zoneId, hostname) {
+  await assertRouteFree(cf, zoneId, hostname);
   if (await findGateRoute(cf, zoneId, hostname)) return;
   const route = { pattern: `${hostname}/*`, script: resourceNames(hostname).worker };
   await cf.post(`/zones/${zoneId}/workers/routes`, route, PERMISSIONS.routes);
