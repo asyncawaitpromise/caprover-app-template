@@ -47,7 +47,7 @@ function WidgetRow({ widget }: { widget: Widget }) {
 }
 
 export default function Widgets() {
-  const { widgets, mutate } = useSyncStore()
+  const { widgets, mutate, store, openError, failed } = useSyncStore()
   const [title, setTitle] = useState('')
 
   const add = (e: FormEvent) => {
@@ -74,8 +74,22 @@ export default function Widgets() {
             value={title}
             onChange={(e) => setTitle(e.target.value)}
           />
-          <button className="btn btn-primary join-item">Add</button>
+          <button className="btn btn-primary join-item" disabled={!store}>Add</button>
         </form>
+
+        {openError && (
+          <div role="alert" className="alert alert-error text-sm mb-4">
+            This browser won't let the app store data, so widgets can't be shown here.
+          </div>
+        )}
+
+        {failed > 0 && (
+          <div role="alert" className="flex items-center gap-2 alert-warning rounded-box text-sm p-3 mb-4">
+            <span className="flex-1">The server refused {failed} change{failed === 1 ? '' : 's'}.</span>
+            <button className="btn btn-xs" onClick={() => void mutate((s) => s.retryFailed())}>Retry</button>
+            <button className="btn btn-xs" onClick={() => void mutate((s) => s.discardFailed())}>Discard</button>
+          </div>
+        )}
 
         <ul className="space-y-2">
           {widgets.map((widget) => <WidgetRow key={widget.id} widget={widget} />)}

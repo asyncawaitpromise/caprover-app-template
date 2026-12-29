@@ -5,7 +5,8 @@
 //   PUT    /api/widgets/:id              create or update; the client picks the id
 //   DELETE /api/widgets/:id?updatedAt=   leaves a tombstone
 //
-// Writes are safe to retry: repeating one changes nothing.
+// Writes are safe to retry: send the same Idempotency-Key header again and the
+// write is applied only once, even if someone else has edited the record since.
 
 import { Router } from 'express';
 import { requireAuth } from '../middlewares/requireAuth.mjs';
@@ -45,9 +46,17 @@ const changesSince = db.prepare('SELECT * FROM widgets WHERE user_id = ? AND seq
 const isSameRecord = (a, b) =>
   a.title === b.title && a.done === b.done && a.deleted === b.deleted && a.updatedAt === b.updatedAt;
 
-const applyWrite = db.transaction((userId, incoming) => {
+const findWrite = db.prepare('SELECT 1 FROM widget_writes WHERE user_id = ? AND key = ?');
+const saveWrite = db.prepare('INSERT INTO widget_writes (user_id, key) VALUES (?, ?)');
+
+const applyWrite = db.transaction((userId, key, incoming) => {
   const row = findRow.get(userId, incoming.id);
   const stored = row && toRecord(row);
+  if (key) {
+    // Judged by key, not timestamp: capping a fast clock gives a retry a later time
+    if (stored && findWrite.get(userId, key)) return { record: stored, changed: false };
+    if (!findWrite.get(userId, key)) saveWrite.run(userId, key);
+  }
   const merged = stored ? resolveConflict(stored, incoming) : incoming;
   if (stored && isSameRecord(stored, merged)) return { record: stored, changed: false };
 
@@ -70,7 +79,9 @@ function write(req, res, fields) {
   // A device with a fast clock must not win every future conflict
   const updatedAt = Math.min(fields.updatedAt, Date.now() + MAX_CLOCK_AHEAD_MS);
 
-  const { record, changed } = applyWrite(req.user.id, { ...fields, id, updatedAt });
+  const { record, changed } = applyWrite(req.user.id, req.get('Idempotency-Key')?.slice(0, 100), {
+    ...fields, id, updatedAt,
+  });
   if (changed) appEvents.emit(`update:${req.user.id}`, { type: 'widgets' });
   res.json({ record });
 }

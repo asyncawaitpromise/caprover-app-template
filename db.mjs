@@ -48,6 +48,15 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS widgets_changes ON widgets (user_id, seq);
 
+  -- Idempotency keys of writes already applied, so a retry can't apply twice
+  CREATE TABLE IF NOT EXISTS widget_writes (
+    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    key        TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (user_id, key)
+  );
+  DELETE FROM widget_writes WHERE created_at < datetime('now', '-30 days');
+
   CREATE TABLE IF NOT EXISTS oauth_state (
     state      TEXT PRIMARY KEY,
     provider   TEXT NOT NULL,

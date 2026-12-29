@@ -7,7 +7,7 @@
  * - `meta` holds the server cursor for catching up.
  */
 
-import { deleteDB, openDB, type DBSchema, type IDBPDatabase } from 'idb'
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 
 export interface Widget {
   id: string
@@ -19,6 +19,8 @@ export interface Widget {
 
 export interface OutboxEntry {
   id: string
+  /** Sent as Idempotency-Key; new for every local edit. */
+  writeId: string
   /** Set when the server refused the change; it is not retried until edited again. */
   error?: string
 }
@@ -33,8 +35,9 @@ export type Send = (path: string, init?: RequestInit) => Promise<Response>
 
 export class UnauthorizedError extends Error {}
 
-// Worth retrying later. Every other 4xx means this particular change is bad.
-const RETRYABLE_STATUSES = new Set([408, 425, 429])
+// The change itself is invalid. Anything else (a proxy's 403, a 404 during a
+// rollback, a 5xx) may well succeed later, so it stays queued and is retried.
+const REJECTED_STATUSES = new Set([400, 413, 422])
 
 // crypto.randomUUID only exists on HTTPS and localhost
 export function newId(): string {
@@ -47,40 +50,35 @@ export function newId(): string {
 }
 
 export async function openWidgetStore(userId: string) {
-  const name = `offline-${userId}`
-  const db: IDBPDatabase<Schema> = await openDB<Schema>(name, 1, {
+  const db: IDBPDatabase<Schema> = await openDB<Schema>(`offline-${userId}`, 1, {
     upgrade(upgradeDb) {
       upgradeDb.createObjectStore('widgets', { keyPath: 'id' })
       upgradeDb.createObjectStore('outbox', { keyPath: 'id' })
       upgradeDb.createObjectStore('meta')
     },
-    // Another tab is deleting (signed out there) or upgrading the database.
-    // Reload so this tab doesn't carry on writing into a closed one.
-    blocking: () => {
-      db.close()
-      globalThis.location?.reload()
-    },
   })
 
-  async function write(record: Widget) {
+  // One transaction for read and write, so overlapping edits can't lose fields
+  async function write(id: string, change: (current?: Widget) => Widget | undefined) {
     const tx = db.transaction(['widgets', 'outbox'], 'readwrite')
-    await tx.objectStore('widgets').put(record)
-    await tx.objectStore('outbox').put({ id: record.id })
+    const record = change(await tx.objectStore('widgets').get(id))
+    if (record) {
+      await tx.objectStore('widgets').put(record)
+      await tx.objectStore('outbox').put({ id, writeId: newId() })
+    }
     await tx.done
   }
 
-  async function edit(id: string, patch: Partial<Pick<Widget, 'title' | 'done' | 'deleted'>>) {
-    const current = await db.get('widgets', id)
-    if (!current) return
-    // Always later than the version being edited, even if this device's clock is behind
-    await write({ ...current, ...patch, updatedAt: Math.max(Date.now(), current.updatedAt + 1) })
-  }
+  const edit = (id: string, patch: Partial<Pick<Widget, 'title' | 'done' | 'deleted'>>) =>
+    write(id, (current) =>
+      // Always later than the version being edited, even if this device's clock is behind
+      current && { ...current, ...patch, updatedAt: Math.max(Date.now(), current.updatedAt + 1) })
 
   // The server's answer wins unless the record was edited again while in flight.
-  async function acknowledge(sent: Widget, saved: Widget) {
+  async function acknowledge(sent: OutboxEntry, saved: Widget) {
     const tx = db.transaction(['widgets', 'outbox'], 'readwrite')
-    const current = await tx.objectStore('widgets').get(sent.id)
-    if (current?.updatedAt === sent.updatedAt) {
+    const current = await tx.objectStore('outbox').get(sent.id)
+    if (current?.writeId === sent.writeId) {
       await tx.objectStore('widgets').put(saved)
       await tx.objectStore('outbox').delete(sent.id)
     }
@@ -96,20 +94,23 @@ export async function openWidgetStore(userId: string) {
         continue
       }
       const res = record.deleted
-        ? await send(`/api/widgets/${record.id}?updatedAt=${record.updatedAt}`, { method: 'DELETE' })
+        ? await send(`/api/widgets/${record.id}?updatedAt=${record.updatedAt}`, {
+            method: 'DELETE',
+            headers: { 'Idempotency-Key': entry.writeId },
+          })
         : await send(`/api/widgets/${record.id}`, {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'Idempotency-Key': entry.writeId },
             body: JSON.stringify({ title: record.title, done: record.done, updatedAt: record.updatedAt }),
           })
 
       if (res.ok) {
         const { record: saved } = (await res.json()) as { record: Widget }
-        await acknowledge(record, saved)
+        await acknowledge(entry, saved)
       } else if (res.status === 401) {
         throw new UnauthorizedError()
-      } else if (res.status < 500 && !RETRYABLE_STATUSES.has(res.status)) {
-        await db.put('outbox', { id: entry.id, error: `Rejected by the server (${res.status})` })
+      } else if (REJECTED_STATUSES.has(res.status)) {
+        await db.put('outbox', { ...entry, error: `Rejected by the server (${res.status})` })
       } else {
         throw new Error(`Sync failed: HTTP ${res.status}`)
       }
@@ -145,19 +146,46 @@ export async function openWidgetStore(userId: string) {
       const entries = await db.getAll('outbox')
       return { pending: entries.length, failed: entries.filter((e) => e.error).length }
     },
-    create: (title: string) => write({ id: newId(), title, done: false, deleted: false, updatedAt: Date.now() }),
+    create(title: string) {
+      const id = newId()
+      return write(id, () => ({ id, title, done: false, deleted: false, updatedAt: Date.now() }))
+    },
     update: (id: string, patch: Partial<Pick<Widget, 'title' | 'done'>>) => edit(id, patch),
     remove: (id: string) => edit(id, { deleted: true }),
+    /** Queue refused changes again. */
+    async retryFailed() {
+      const tx = db.transaction('outbox', 'readwrite')
+      for (const { id, writeId, error } of await tx.store.getAll()) {
+        if (error) await tx.store.put({ id, writeId })
+      }
+      await tx.done
+    },
+    /** Drop refused changes; the next sync restores what the server has. */
+    async discardFailed() {
+      const tx = db.transaction(['widgets', 'outbox', 'meta'], 'readwrite')
+      for (const { id, error } of await tx.objectStore('outbox').getAll()) {
+        if (!error) continue
+        await tx.objectStore('outbox').delete(id)
+        await tx.objectStore('widgets').delete(id)
+      }
+      await tx.objectStore('meta').delete('cursor')
+      await tx.done
+    },
     async sync(send: Send) {
       await push(send)
       await pull(send)
     },
     close: () => db.close(),
-    /** Removes the local copy, unless that would lose unsent changes. */
-    async discardIfSynced() {
-      const unsent = await db.count('outbox')
+    /** Empties the local copy, unless that would lose unsent changes. */
+    async clearIfSynced() {
+      // One transaction: another tab can't slip a write in between check and clear
+      const tx = db.transaction(['widgets', 'outbox', 'meta'], 'readwrite')
+      if (!(await tx.objectStore('outbox').count())) {
+        await tx.objectStore('widgets').clear()
+        await tx.objectStore('meta').clear()
+      }
+      await tx.done
       db.close()
-      if (!unsent) await deleteDB(name)
     },
   }
 }

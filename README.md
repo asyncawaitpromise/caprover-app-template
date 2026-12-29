@@ -223,7 +223,7 @@ shortcuts: [{ name: 'Dashboard', url: '/dashboard' }],
 - The UI reads from IndexedDB (`client/src/offline/widgetStore.ts`), never straight from the API.
 - A write is applied locally at once and its record id goes into an outbox. Ids are UUIDs made by the client.
 - The sync loop (`useWidgetSync.ts`) sends the outbox, then fetches `GET /api/widgets?since=<cursor>` for anything missed. It runs after each write, when the connection or tab returns, on SSE change events and every 30 s, with backoff after failures.
-- `PUT` and `DELETE` are safe to retry, so a lost response can't create duplicates.
+- Every write carries an `Idempotency-Key`, so a retry after a lost response is applied once (keys are kept 30 days).
 - A badge in the navbar shows "Offline" and the number of unsent changes.
 
 **Conflicts: last write wins**, by the time the edit was made (`updatedAt`), for the whole record. Change `resolveConflict` in `routes/widgets.mjs` to merge per field. Because the time comes from the device, a badly set clock skews who wins (the server caps it at 5 minutes ahead).
@@ -231,8 +231,8 @@ shortcuts: [{ name: 'Dashboard', url: '/dashboard' }],
 **Sign-in and data on the device**
 
 - An expired token pauses the outbox. Signing in again sends it.
-- Signing out deletes the local copy if everything was sent. Unsent changes stay on the device until that account signs in there again.
-- A change the server refuses (for example, failed validation) is kept, marked "couldn't sync" and not retried until edited.
+- Signing out clears the local copy if everything was sent. Unsent changes stay on the device until that account signs in there again.
+- A change the server refuses as invalid (400, 413, 422) is kept and marked "couldn't sync"; the widgets page offers Retry or Discard. Other errors are retried with backoff.
 
 **Limits:** deleted rows are kept forever as tombstones, and browsers may evict IndexedDB data on a device that is short of space.
 

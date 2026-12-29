@@ -31,10 +31,10 @@ afterAll(() => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
-async function call(method, url = '', body, user = 'ann') {
+async function call(method, url = '', body, user = 'ann', headers = {}) {
   const res = await fetch(base + url, {
     method,
-    headers: { Authorization: `Bearer ${tokens[user]}`, 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${tokens[user]}`, 'Content-Type': 'application/json', ...headers },
     body: body && JSON.stringify(body),
   });
   return { status: res.status, ...(await res.json()) };
@@ -64,6 +64,17 @@ describe('widgets sync API', () => {
     await call('PUT', `/${id}`, { title: 'newer', updatedAt: now + 10 });
     const { record } = await call('PUT', `/${id}`, { title: 'older', updatedAt: now });
     expect(record.title).toBe('newer');
+  });
+
+  it('applies a retried write once, even from a fast clock after someone else edited', async () => {
+    const id = crypto.randomUUID();
+    const write = { title: 'from A', updatedAt: now + 3_600_000 };
+    const key = { 'Idempotency-Key': 'write-1' };
+    const first = await call('PUT', `/${id}`, write, 'ann', key);
+    await call('PUT', `/${id}`, { title: 'from B', updatedAt: first.record.updatedAt + 1 });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const retry = await call('PUT', `/${id}`, write, 'ann', key);
+    expect(retry.record.title).toBe('from B');
   });
 
   it('returns tombstones after the cursor and does not resurrect from a stale write', async () => {

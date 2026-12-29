@@ -94,6 +94,50 @@ describe('widget store', () => {
     expect(await store.counts()).toEqual({ pending: 1, failed: 1 })
   })
 
+  it('keeps both changes when two edits overlap', async () => {
+    const store = await freshStore()
+    await store.create('old')
+    const [{ id }] = await store.list()
+    await Promise.all([store.update(id, { title: 'new' }), store.update(id, { done: true })])
+    expect((await store.list())[0]).toMatchObject({ title: 'new', done: true })
+  })
+
+  it('retries after a passing 403 or 404 instead of giving up', async () => {
+    const store = await freshStore()
+    await store.create('a')
+    for (const status of [403, 404]) await expect(store.sync(answer(status))).rejects.toThrow(String(status))
+    expect(await store.counts()).toEqual({ pending: 1, failed: 0 })
+  })
+
+  it('can discard a refused delete and get the record back', async () => {
+    const store = await freshStore()
+    const server = fakeServer()
+    await store.create('keep')
+    await store.sync(server.send)
+    const [{ id }] = await store.list()
+    await store.remove(id)
+    await store.sync((path, init) => (init?.method === 'DELETE' ? answer(400)(path) : server.send(path, init)))
+    expect(await store.counts()).toEqual({ pending: 1, failed: 1 })
+    await store.discardFailed()
+    await store.sync(server.send)
+    expect((await store.list()).map((w) => w.title)).toEqual(['keep'])
+    expect(await store.counts()).toEqual({ pending: 0, failed: 0 })
+  })
+
+  it('clears the local copy only when nothing is waiting to be sent', async () => {
+    const userId = `user-${userCount++}`
+    const server = fakeServer()
+    let store = await openWidgetStore(userId)
+    await store.create('unsent')
+    await store.clearIfSynced()
+    store = await openWidgetStore(userId)
+    expect(await store.list()).toHaveLength(1)
+    await store.sync(server.send)
+    await store.clearIfSynced()
+    store = await openWidgetStore(userId)
+    expect(await store.list()).toEqual([])
+  })
+
   it('catches up with changes and deletions made elsewhere', async () => {
     const store = await freshStore()
     const server = fakeServer()

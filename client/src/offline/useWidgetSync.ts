@@ -128,12 +128,17 @@ export function useWidgetSync() {
     let isCancelled = false
     let stop: (() => void) | undefined
 
-    void openWidgetStore(userId).then(async (store) => {
-      if (isCancelled) return store.close()
-      useSyncStore.setState({ store })
-      await useSyncStore.getState().refresh()
-      if (!isCancelled) stop = startSyncLoop(store, token)
-    })
+    void openWidgetStore(userId)
+      .then(async (store) => {
+        if (isCancelled) return store.close()
+        useSyncStore.setState({ store, openError: false })
+        await useSyncStore.getState().refresh()
+        if (!isCancelled) stop = startSyncLoop(store, token)
+      })
+      .catch((error) => {
+        console.error('Could not open local storage:', error)
+        useSyncStore.setState({ openError: true })
+      })
 
     return () => {
       isCancelled = true
@@ -141,7 +146,7 @@ export function useWidgetSync() {
       const { store } = useSyncStore.getState()
       useSyncStore.setState({ store: null, widgets: [], pending: 0, failed: 0 })
       // Signed out: don't leave this account's data on the device once it's all sent
-      if (!useAuthStore.getState().token) void store?.discardIfSynced()
+      if (!useAuthStore.getState().token) void store?.clearIfSynced()
       else store?.close()
     }
   }, [userId, token])

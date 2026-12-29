@@ -7,6 +7,8 @@ interface SyncState {
   pending: number
   failed: number
   isOffline: boolean
+  /** IndexedDB could not be opened (some private browsing modes). */
+  openError: boolean
   /** Apply a change locally, then ask for a sync. */
   mutate: (change: (store: WidgetStore) => Promise<void>) => Promise<void>
   requestSync: () => void
@@ -19,6 +21,7 @@ export const useSyncStore = create<SyncState>()((set, get) => ({
   pending: 0,
   failed: 0,
   isOffline: !navigator.onLine,
+  openError: false,
 
   mutate: async (change) => {
     const { store } = get()
