@@ -15,7 +15,7 @@ export default function SyncStatus() {
   if (!parts.length) return null
 
   return (
-    <span role="status" className={`badge badge-sm h-auto py-1 ${failed ? 'badge-error' : 'badge-warning'}`}>
+    <span role="status" className={`badge badge-sm whitespace-nowrap ${failed ? 'badge-error' : 'badge-warning'}`}>
       {parts.join(', ')}
     </span>
   )
