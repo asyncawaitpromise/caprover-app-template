@@ -21,24 +21,29 @@ print_session_expired_hint() {
 }
 
 run_caprover_with_timeout() {
-  local timeout_seconds="$1"
-  shift
-
-  local exit_code=0
-  "$CAPROVER_TIMEOUT_COMMAND" "$timeout_seconds" caprover "$@" < /dev/null || exit_code=$?
-
-  if [[ "$exit_code" -ne 0 ]]; then
-    print_session_expired_hint
-  fi
-  return "$exit_code"
+  "$CAPROVER_TIMEOUT_COMMAND" "$1" caprover "${@:2}" < /dev/null
 }
 
 caprover_list() {
-  run_caprover_with_timeout "$CAPROVER_LIST_TIMEOUT_SECONDS" ls
+  run_caprover_with_timeout "$CAPROVER_LIST_TIMEOUT_SECONDS" ls || {
+    print_session_expired_hint
+    return 1
+  }
 }
 
+# The CLI exits 0 even when it dies at the password prompt, so only its success
+# message counts.
 caprover_api() {
-  run_caprover_with_timeout "$CAPROVER_API_TIMEOUT_SECONDS" api "$@"
+  local output exit_code=0
+  output="$(run_caprover_with_timeout "$CAPROVER_API_TIMEOUT_SECONDS" api "$@" 2>&1)" || exit_code=$?
+
+  if [[ "$exit_code" -eq 0 && "$output" == *"API call completed successfully"* ]]; then
+    printf '%s\n' "$output"
+    return 0
+  fi
+  printf '%s\n' "$output" | grep -vE '^[[:space:]]+at ' >&2 || true
+  print_session_expired_hint
+  return 1
 }
 
 # `caprover ls` only reads the local config, so make one real call to find out
