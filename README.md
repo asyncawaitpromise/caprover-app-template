@@ -51,11 +51,14 @@ Netlify and Vercel are great for static sites and serverless functions. This tem
 ├── scripts/
 │   ├── scaffold.sh          # One-time CapRover app setup
 │   ├── deploy-tar.sh        # Manual deploy via tarball (no CI or registry needed)
+│   ├── share/               # pnpm share: Cloudflare Tunnel sharing
 │   ├── sync-secrets.sh      # Push .env.local → GitHub Secrets + CapRover
 │   ├── env-crypt.sh         # GPG-encrypt .env.local for git storage
 │   ├── bootstrap.sh         # Decrypt .env.local on a new machine
 │   ├── localDev.mjs         # Seeds dev user, auto-generates JWT_SECRET
 │   └── postinstall.mjs      # Rebuilds better-sqlite3 on Android/Termux
+├── worker/gate.js           # Cloudflare Worker for magic links (pnpm share --link)
+├── share.config.json        # Port and commands used by pnpm share
 ├── captain-definition       # Tells CapRover to build using ./Dockerfile (used by deploy-tar.sh)
 ├── config/
 │   └── admins.json          # Static admin email allowlist
@@ -260,6 +263,69 @@ await sendPush(userId, { title: 'My App', body: 'You have an update', url: '/das
 - Signing out removes that device's subscription. Subscriptions the push service reports as gone (404/410) are deleted.
 
 **Removing it:** delete `push.mjs`, `routes/push.mjs` and its test, `client/src/push/` and `client/public/push-sw.js`, then the lines that refer to them in `index.mjs`, `db.mjs`, `vite.config.ts`, `App.tsx`, `Settings.tsx` and `authStore.ts`, the `VAPID_*` entries in `.env.example` and both scripts, and the `web-push` dependency.
+
+## Share your local app
+
+Optional and off until configured. `pnpm share` builds the app, starts it on `127.0.0.1` and exposes it at your own HTTPS hostname through a [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/). No inbound port is opened, and access is enforced at Cloudflare's edge.
+
+### Setup
+
+You need a domain on Cloudflare and an API token (dashboard → My Profile → API Tokens → Create Custom Token) with:
+
+| Scope | Permission | Needed for |
+|---|---|---|
+| Account | Cloudflare Tunnel: Edit | always |
+| Account | Access: Apps and Policies: Edit | always |
+| Account | Access: Organizations, Identity Providers, and Groups: Edit | always |
+| Zone (that domain only) | DNS: Edit | always |
+| Account | Workers Scripts: Edit | magic links |
+| Zone (that domain only) | Workers Routes: Edit | magic links |
+
+```bash
+# in .env.local
+CF_API_TOKEN=...
+# a hostname with no DNS record yet
+CF_TUNNEL_HOSTNAME=tun.example.com
+CF_ACCESS_EMAILS=you@example.com
+```
+
+```bash
+pnpm share:init    # safe to repeat
+```
+
+It creates the tunnel, the DNS record, a Zero Trust organization and One-time PIN login if you have none, and the Access app. It downloads `cloudflared` to `~/.local/bin` (checksum verified, no sudo) if it isn't installed. A brand new Cloudflare account may need one visit to the Zero Trust dashboard to pick a plan first.
+
+### Use
+
+| Command | Who gets in |
+|---|---|
+| `pnpm share` | people in `CF_ACCESS_EMAILS`, with an emailed one-time code |
+| `pnpm share --link --for 30m` | anyone holding the printed magic link |
+| `pnpm share --open --for 5m` | anyone who knows the hostname |
+
+```bash
+pnpm unshare                                   # stop everything, back to protected
+pnpm share:status
+pnpm tunnel protect on|off|link [--for 15m]    # switch while running
+pnpm tunnel allow|revoke <email>               # and `pnpm tunnel who`
+pnpm tunnel link                               # another magic link
+```
+
+`--for` accepts `90s`, `15m`, `2h`. Link sessions default to 30 minutes and open ones to 5. When time is up, or if the server exits, a background monitor stops the tunnel and the server and resets the hostname to protected. Protected sessions run until `pnpm unshare` unless you pass `--for`.
+
+The port, build command and start command are in `share.config.json`, so other kinds of app work too. The start command must listen on `127.0.0.1` (this server does so when `BIND_HOST` is set).
+
+### Know before sharing
+
+- **Guests reach your local database and `.env.local` settings.** The app runs in production mode, so the passwordless dev login is off, but any account already in `data/app.db` still works. If you have run `pnpm dev:local`, that includes the admin `test@local` with a published password: delete it before using `--link` or `--open`.
+- The `CF_*` values are blanked in the shared server's environment, but the server runs as you and could still read `.env.local`.
+- A tunnel exposes whatever the server does, running as your user. Keep link and open sessions short.
+- Magic links are bearer secrets and can't be revoked one at a time. `pnpm unshare` kills all of them.
+- In link mode every request runs the Worker, so the free plan's 100,000 requests a day applies (beyond that you get errors, not a bill).
+- Revoking someone ends all current logins; others sign in again.
+- Cloudflare's terms don't allow serving video or other bulk non-HTML content through the proxy without their paid media products. Use a VPN for that.
+- After a reboot nothing keeps running, but run `pnpm unshare` to put the hostname back to protected.
+- One hostname serves one app at a time: sharing from another project closes the previous session.
 
 ## Performance and resource usage
 

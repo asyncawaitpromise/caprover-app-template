@@ -90,6 +90,17 @@ ROUTING=(
   # GHCR image pull auth — CI only
   "GITHUB_OWNER:n:n"   # built-in as github.repository_owner in CI
   "GHCR_TOKEN:y:n"
+
+  # `pnpm share` — used on your machine only, never synced anywhere
+  "CF_API_TOKEN:n:n"
+  "CF_TUNNEL_HOSTNAME:n:n"
+  "CF_ACCESS_EMAILS:n:n"
+  "CF_TEAM_NAME:n:n"
+  "CF_ACCOUNT_ID:n:n"
+  "CF_ZONE_ID:n:n"
+  "CF_TUNNEL_ID:n:n"
+  "CF_TUNNEL_TOKEN:n:n"
+  "CF_LINK_SECRET:n:n"
 )
 
 # Build derived lists from the routing table
