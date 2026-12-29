@@ -36,6 +36,10 @@ async function apiHandler(req, res) {
     res.end(JSON.stringify(status < 300 ? { success: true, result } : { success: false, errors: [{ message: result }] }));
   };
   if (cloud.denied.some((part) => route.includes(part))) return reply('Authentication error', 403);
+  if (cloud.holdNext === route) {
+    cloud.holdNext = null;
+    await new Promise((release) => (cloud.release = release));
+  }
 
   if (route === 'GET /zones') return reply(url.searchParams.get('name') === 'example.test' ? [{ id: 'zone1', name: 'example.test', account: { id: 'acc' } }] : []);
   if (route === 'GET /cfd_tunnel') return reply(cloud.tunnels);
@@ -363,6 +367,28 @@ describe('sessions', { timeout: 40_000 }, () => {
     child.kill('SIGINT');
     expect(await exited).toBe(1);
     expect([isAlive(serverPid), isAlive(connectorPid), appUrl(), mode(), session()]).toEqual([false, false, false, 'protected', null]);
+  });
+
+  it('a slow restore from an expired session cannot orphan the next one', async () => {
+    await run('share', '--open', '--for', '2s');
+    cloud.holdNext = 'PUT /cfd_tunnel/tun1/configurations';
+    expect(await until(() => cloud.release)).toBe(true);
+    const { monitorPid } = session();
+    expect((await run('share', '--open')).code).toBe(0);
+    cloud.release();
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(isAlive(monitorPid)).toBe(false);
+    expect(session()).not.toBeNull();
+    const { serverPid, connectorPid } = session();
+    await run('unshare');
+    expect([isAlive(serverPid), isAlive(connectorPid)]).toEqual([false, false]);
+  });
+
+  it('restores the login with the current email list', async () => {
+    await run('share', '--for', '4s');
+    await run('tunnel', 'allow', 'friend@example.test');
+    expect(await until(() => session() === null, 15_000)).toBe(true);
+    expect(cloud.accessApps[0].policies[0].include).toHaveLength(2);
   });
 
   it('allows and revokes people, ending their logins', async () => {

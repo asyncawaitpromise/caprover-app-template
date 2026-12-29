@@ -66,7 +66,10 @@ async function stopProcesses(paths) {
     await stopGroup(session.connectorPid);
     await stopGroup(session.serverPid);
   }
-  saveSession(paths.session, { ...session, monitorPid: null, connectorPid: null, serverPid: null, endsAt: null });
+  // A monitor doing this stays on record while it restores, so that the next
+  // `share` or `unshare` can stop it
+  const monitorPid = session.monitorPid === process.pid ? process.pid : null;
+  saveSession(paths.session, { ...session, monitorPid, connectorPid: null, serverPid: null, endsAt: null });
 }
 
 /** Points the tunnel at a local port, or at nothing. */
@@ -74,9 +77,22 @@ const route = (context, port) =>
   cloudflare.routeTunnel(context.cf, context.account, context.tunnelId, context.hostname, port && `http://127.0.0.1:${port}`);
 
 async function restore(context) {
+  const id = readSession(context.paths.session)?.id;
   await route(context, null);
   await applyMode(context, PROTECTED);
-  clearSession(context.paths.session);
+  // Not if another session has started meanwhile: that record is how it is stopped
+  if (readSession(context.paths.session)?.id === id) clearSession(context.paths.session);
+}
+
+// Current settings (the allowed emails or token may have changed), or else the
+// ones the session started with
+function latestContext(started) {
+  try {
+    const current = getContext();
+    return current.hostname === started.hostname ? current : started;
+  } catch {
+    return started;
+  }
 }
 
 /** Stops the processes first (nothing is reachable after that), then puts Cloudflare back. */
@@ -122,7 +138,7 @@ export async function monitor(hostname, id) {
   // Keeps trying (offline, asleep, API trouble) until done or a new session starts
   for (let delay = 2000; readSession(paths.session)?.id === id; delay = Math.min(delay * 2, 60_000)) {
     try {
-      await restore(context);
+      await restore(latestContext(context));
     } catch (error) {
       console.error(`${new Date().toISOString()} could not restore protected mode: ${error.message}`);
       await sleep(delay);
@@ -136,7 +152,9 @@ async function startServer(context, config, onStarted) {
   if (await isPortTaken(config.port)) {
     throw new Error(`port ${config.port} is already in use. Stop that process (is \`pnpm dev\` running?): share only exposes a server it started itself.`);
   }
-  if (config.build) execSync(config.build, { cwd: projectRoot, stdio: 'inherit' });
+  // Production, or a shell with NODE_ENV set would ship a development bundle
+  const buildEnv = { ...process.env, NODE_ENV: 'production' };
+  if (config.build) execSync(config.build, { cwd: projectRoot, stdio: 'inherit', env: buildEnv });
   const env = {
     ...process.env,
     // Production mode: no passwordless dev login for guests
